@@ -12,6 +12,7 @@ import {
   clamp01,
   evaluateScrollStory,
   parseInitialScrollFromSearch,
+  stepSmoothScroll,
 } from './utils/storyTimeline';
 
 export default function App() {
@@ -42,7 +43,8 @@ export default function App() {
   const targetScrollRef = useRef<number>(initialScroll);
   const smoothScrollRef = useRef<number>(initialScroll);
   const autoPlayingRef = useRef<boolean>(false);
-  const programmaticScrollRef = useRef<boolean>(false);
+  const ensureScrubLoopRef = useRef<() => void>(() => {});
+  const replayTimerRef = useRef<number | null>(null);
 
   const getMaxScrollable = useCallback(() => {
     const track = trackRef.current;
@@ -83,25 +85,24 @@ export default function App() {
     };
   }, []);
 
-  // Honor initial URL scroll target once track dimensions are ready
+  // Honor initial URL scroll target once track dimensions are ready without fighting browser restoration
   useEffect(() => {
-    if (reducedMotion || initialScroll <= 0) return;
+    if (reducedMotion) return;
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
     const id = window.requestAnimationFrame(() => {
       const maxScroll = getMaxScrollable();
-      programmaticScrollRef.current = true;
       window.scrollTo({ top: initialScroll * maxScroll, behavior: 'auto' });
       targetScrollRef.current = initialScroll;
       smoothScrollRef.current = initialScroll;
       setDisplayScroll(initialScroll);
-      window.setTimeout(() => {
-        programmaticScrollRef.current = false;
-      }, 60);
     });
     return () => window.cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reducedMotion]);
 
-  // Initial Photo 1 luminous particle arrival at scroll = 0
+  // Initial Photo 1 luminous particle arrival at scroll = 0 (latches monotonically so scrolling never glitches it backward)
   useEffect(() => {
     if (reducedMotion || !photo1Ready || openingProgress >= 1) return;
 
@@ -128,71 +129,90 @@ export default function App() {
     return () => window.cancelAnimationFrame(animId);
   }, [photo1Ready, reducedMotion, openingProgress >= 1]);
 
-  // Coordinated scroll listener + silky damped scrub interpolation (never traps native scrolling)
+  // Coordinated scroll listener + silky frame-rate-independent damped scrub loop
   useEffect(() => {
     if (reducedMotion) return;
 
     let scrubRafId = 0;
     let isScrubLoopRunning = false;
+    let lastNow = performance.now();
 
-    const runScrubFrame = () => {
+    const runScrubFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
+
       const target = targetScrollRef.current;
       const current = smoothScrollRef.current;
-      const diff = target - current;
+      const next = stepSmoothScroll(current, target, dt);
 
-      if (Math.abs(diff) < 0.00045) {
-        smoothScrollRef.current = target;
-        setDisplayScroll(target);
+      smoothScrollRef.current = next;
+      setDisplayScroll(next);
+
+      if (next === target && !autoPlayingRef.current) {
         isScrubLoopRunning = false;
         return;
       }
 
-      const next = current + diff * 0.13;
-      smoothScrollRef.current = next;
-      setDisplayScroll(next);
       scrubRafId = window.requestAnimationFrame(runScrubFrame);
     };
 
     const ensureScrubLoop = () => {
       if (!isScrubLoopRunning) {
         isScrubLoopRunning = true;
+        lastNow = performance.now();
         scrubRafId = window.requestAnimationFrame(runScrubFrame);
       }
     };
+    ensureScrubLoopRef.current = ensureScrubLoop;
 
     const handleScroll = () => {
+      // Never let rounded integer window.scrollY overwrite fractional auto-play progress
+      if (autoPlayingRef.current) return;
       const maxScroll = getMaxScrollable();
       const nextTarget = clamp01(window.scrollY / maxScroll);
       targetScrollRef.current = nextTarget;
+      // Latch Photo 1's opening once the user begins scrolling
+      if (nextTarget > 0.03) {
+        setOpeningProgress((prev) => (prev < 1 ? 1 : prev));
+      }
       ensureScrubLoop();
     };
 
     const cancelAutoPlayOnUserInput = () => {
+      if (replayTimerRef.current !== null) {
+        window.clearTimeout(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
       if (autoPlayingRef.current) {
         autoPlayingRef.current = false;
         setIsAutoPlaying(false);
+        const maxScroll = getMaxScrollable();
+        targetScrollRef.current = clamp01(window.scrollY / maxScroll);
       }
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('wheel', cancelAutoPlayOnUserInput, { passive: true });
     window.addEventListener('touchstart', cancelAutoPlayOnUserInput, { passive: true });
+    window.addEventListener('keydown', cancelAutoPlayOnUserInput, { passive: true });
 
     return () => {
       window.cancelAnimationFrame(scrubRafId);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('wheel', cancelAutoPlayOnUserInput);
       window.removeEventListener('touchstart', cancelAutoPlayOnUserInput);
+      window.removeEventListener('keydown', cancelAutoPlayOnUserInput);
     };
   }, [reducedMotion, getMaxScrollable]);
 
-  // Smooth hands-free auto-scroll when the viewer clicks Play or Replay
+  // Smooth hands-free auto-scroll when the viewer clicks Play or Replay (no integer-scrollY jitter)
   useEffect(() => {
     autoPlayingRef.current = isAutoPlaying;
     if (reducedMotion || !isAutoPlaying) return;
 
     let animId = 0;
     let lastNow = performance.now();
+    ensureScrubLoopRef.current();
 
     const step = (now: number) => {
       if (!autoPlayingRef.current) return;
@@ -202,7 +222,6 @@ export default function App() {
       const maxScroll = getMaxScrollable();
       const nextProgress = clamp01(targetScrollRef.current + dt / AUTO_SCROLL_DURATION_SECONDS);
       targetScrollRef.current = nextProgress;
-      programmaticScrollRef.current = true;
       window.scrollTo({ top: nextProgress * maxScroll, behavior: 'auto' });
 
       if (nextProgress >= 1) {
@@ -219,17 +238,22 @@ export default function App() {
   }, [isAutoPlaying, reducedMotion, getMaxScrollable]);
 
   const scrollToProgress = useCallback(
-    (targetProgress: number, behavior: ScrollBehavior = 'smooth') => {
+    (targetProgress: number) => {
       const clamped = clamp01(targetProgress);
       const maxScroll = getMaxScrollable();
       targetScrollRef.current = clamped;
-      window.scrollTo({ top: clamped * maxScroll, behavior });
+      window.scrollTo({ top: clamped * maxScroll, behavior: 'auto' });
+      ensureScrubLoopRef.current();
     },
     [getMaxScrollable],
   );
 
   const handleTogglePlay = useCallback(() => {
     if (reducedMotion) return;
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
     if (displayScroll >= 0.96) {
       smoothScrollRef.current = 0;
       targetScrollRef.current = 0;
@@ -244,6 +268,10 @@ export default function App() {
 
   const handleReplay = useCallback(() => {
     if (reducedMotion) return;
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
     autoPlayingRef.current = false;
     setIsAutoPlaying(false);
     smoothScrollRef.current = 0;
@@ -251,8 +279,8 @@ export default function App() {
     setDisplayScroll(0);
     setOpeningProgress(0);
     window.scrollTo({ top: 0, behavior: 'auto' });
-    // Gently begin scrolling after Photo 1 finishes its luminous entrance
-    window.setTimeout(() => {
+    replayTimerRef.current = window.setTimeout(() => {
+      replayTimerRef.current = null;
       if (targetScrollRef.current < 0.02) {
         setIsAutoPlaying(true);
       }
@@ -261,9 +289,16 @@ export default function App() {
 
   const handleSeekScroll = useCallback(
     (targetProgress: number) => {
+      if (replayTimerRef.current !== null) {
+        window.clearTimeout(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
       autoPlayingRef.current = false;
       setIsAutoPlaying(false);
-      scrollToProgress(targetProgress, 'smooth');
+      if (targetProgress > 0.02) {
+        setOpeningProgress(1);
+      }
+      scrollToProgress(targetProgress);
     },
     [scrollToProgress],
   );
@@ -354,7 +389,7 @@ export default function App() {
       ref={trackRef}
       data-testid="scroll-track"
       className="relative w-full"
-      style={{ height: '460vh' }}
+      style={{ height: '780vh' }}
     >
       <AmbientBackdrop
         stageShiftProgress={story.stageShiftProgress}

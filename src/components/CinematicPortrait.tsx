@@ -60,6 +60,7 @@ export function CinematicPortrait({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<ParticleSample[]>([]);
   const sampleSizeRef = useRef({ width: 300, height: 400 });
+  const lastDrawnProgressRef = useRef<number>(-1);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
 
@@ -80,7 +81,7 @@ export function CinematicPortrait({
     const natRatio = img.naturalWidth / img.naturalHeight;
     setAspectRatio(natRatio);
 
-    const sampleWidth = 300;
+    const sampleWidth = 280;
     const sampleHeight = Math.max(160, Math.round(sampleWidth / natRatio));
     sampleSizeRef.current = { width: sampleWidth, height: sampleHeight };
 
@@ -97,9 +98,10 @@ export function CinematicPortrait({
         imageData.data,
         sampleWidth,
         sampleHeight,
-        4,
+        5,
         seed,
       );
+      lastDrawnProgressRef.current = -1;
     } catch {
       particlesRef.current = [];
     }
@@ -121,9 +123,15 @@ export function CinematicPortrait({
       return;
     }
 
+    if (Math.abs(progress - lastDrawnProgressRef.current) < 0.002) {
+      return;
+    }
+
     const canvas = canvasRef.current;
     const particles = particlesRef.current;
     if (!canvas || particles.length === 0) return;
+
+    lastDrawnProgressRef.current = progress;
 
     const { width, height } = sampleSizeRef.current;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -153,8 +161,8 @@ export function CinematicPortrait({
         (edgeFeather + (1 - edgeFeather) * Math.max(0, (progress - 0.55) / 0.35));
 
       ctx.fillStyle = `rgba(${state.r},${state.g},${state.b},${Math.min(1, finalAlpha).toFixed(3)})`;
-      const strokeW = state.radius * (1.75 - Math.min(0.6, progress * 0.55));
-      const strokeH = Math.max(0.95, state.radius * 0.68);
+      const strokeW = state.radius * (1.8 - Math.min(0.6, progress * 0.55));
+      const strokeH = Math.max(1.05, state.radius * 0.72);
       ctx.fillRect(
         state.x - strokeW * 0.5,
         state.y - strokeH * 0.5,

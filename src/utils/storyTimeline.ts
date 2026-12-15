@@ -17,41 +17,60 @@ export type StoryPhase =
 export const SCROLL_CUES = {
   // Act 1: First photograph zoom, depth, upward scroll parallax
   photo1ParallaxStart: 0.0,
-  photo1ParallaxEnd: 0.34,
-  stageShiftStart: 0.14,
-  stageShiftEnd: 0.34,
+  photo1ParallaxEnd: 0.32,
+  stageShiftStart: 0.12,
+  stageShiftEnd: 0.31,
 
   // Act 2: Surrounding darkening, cross-screen golden particles, floating glass-letter
-  darkenStart: 0.16,
-  darkenPeak: 0.36,
-  darkenFadeStart: 0.78,
+  darkenStart: 0.14,
+  darkenPeak: 0.34,
+  darkenFadeStart: 0.80,
   darkenFadeEnd: 0.96,
 
-  particleFlowStart: 0.14,
+  particleFlowStart: 0.12,
   particleFlowEnd: 0.72,
 
-  letterBoxStart: 0.22,
-  letterBoxEnd: 0.36,
-  borderDrawStart: 0.25,
-  borderDrawEnd: 0.46,
+  letterBoxStart: 0.23,
+  letterBoxEnd: 0.35,
+  borderDrawStart: 0.27,
+  borderDrawEnd: 0.45,
 
-  sentenceStart: 0.30,
-  sentenceEnd: 0.56,
+  sentenceStart: 0.32,
+  sentenceEnd: 0.55,
 
   dividerStart: 0.50,
-  dividerEnd: 0.62,
+  dividerEnd: 0.61,
 
-  // Act 3: Second photograph masked + blurred -> golden light sweep -> sharp zoom-out climax
-  photo2Start: 0.60,
-  photo2End: 0.92,
-  lightSweepStart: 0.63,
-  lightSweepEnd: 0.86,
+  // Act 3: Second photograph luminous particle convergence -> color bloom -> sharp climax
+  photo2Start: 0.59,
+  photo2End: 0.94,
+  lightSweepStart: 0.78,
+  lightSweepEnd: 0.93,
 
-  completeAt: 0.97,
+  completeAt: 0.96,
 } as const;
 
 export const OPENING_REVEAL_SECONDS = 3.4;
-export const AUTO_SCROLL_DURATION_SECONDS = 16.5;
+export const AUTO_SCROLL_DURATION_SECONDS = 22;
+
+/** Frame-rate independent smooth scrub step with gentle max velocity so fast flicks feel cinematic */
+export function stepSmoothScroll(
+  current: number,
+  target: number,
+  dtSec: number,
+): number {
+  const diff = target - current;
+  if (Math.abs(diff) < 0.00035) return target;
+  const safeDt = Math.min(0.05, Math.max(0.001, dtSec));
+  // Smooth exponential damping (~GSAP scrub: 1.35 feel)
+  const factor = 1 - Math.exp(-safeDt * 5.2);
+  let delta = diff * factor;
+  // Soft velocity ceiling prevents harsh single-frame teleports on fast trackpad flicks
+  const maxStep = safeDt * 0.52;
+  if (delta > maxStep) delta = maxStep;
+  if (delta < -maxStep) delta = -maxStep;
+  return clamp01(current + delta);
+}
 
 export interface ScrollStoryState {
   scrollProgress: number;

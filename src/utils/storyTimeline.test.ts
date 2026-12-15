@@ -8,6 +8,7 @@ import {
   TRANSITION_SENTENCE,
   evaluateScrollStory,
   parseInitialScrollFromSearch,
+  stepSmoothScroll,
 } from './storyTimeline';
 
 test('exact transition sentence and verified photo order remain unchanged', () => {
@@ -54,17 +55,18 @@ test('center-outward horizontal divider draws after sentence and precedes photo 
   const dividerBeat = evaluateScrollStory(0.56, 1);
   assert.equal(dividerBeat.phase, 'divider');
   assert.equal(dividerBeat.sentenceProgress, 1);
-  assert.ok(dividerBeat.dividerProgress > 0.3 && dividerBeat.dividerProgress < 0.75);
+  assert.ok(dividerBeat.dividerProgress > 0.3 && dividerBeat.dividerProgress < 0.8);
   assert.equal(dividerBeat.photo2Progress, 0);
 });
 
-test('act 3 photo 2 transitions from blur and zoom-out with warm golden light sweep to razor-sharp finale', () => {
-  const earlyReveal = evaluateScrollStory(SCROLL_CUES.photo2Start + 0.08, 1);
+test('act 3 photo 2 reveals gradually across scroll and locks razor-sharp at finale', () => {
+  const earlyReveal = evaluateScrollStory(SCROLL_CUES.photo2Start + 0.1, 1);
   assert.equal(earlyReveal.phase, 'photo2');
-  assert.ok(earlyReveal.photo2BlurPx > 5);
-  assert.ok(earlyReveal.photo2ZoomScale > 1.04);
-  assert.ok(earlyReveal.photo2LightSweep > 0 && earlyReveal.photo2LightSweep < 0.6);
-  assert.ok(earlyReveal.photo2ParticleShimmer > 0.3);
+  assert.ok(earlyReveal.photo2Progress > 0.2 && earlyReveal.photo2Progress < 0.45);
+  assert.ok(earlyReveal.photo2ParticleShimmer > 0.4);
+
+  const lateReveal = evaluateScrollStory(0.84, 1);
+  assert.ok(lateReveal.photo2LightSweep > 0.2 && lateReveal.photo2LightSweep < 0.85);
 
   const finale = evaluateScrollStory(1, 1);
   assert.equal(finale.phase, 'complete');
@@ -75,6 +77,15 @@ test('act 3 photo 2 transitions from blur and zoom-out with warm golden light sw
   assert.equal(finale.letterBorderDraw, 1);
   assert.equal(finale.dividerProgress, 1);
   assert.ok(finale.wordProgresses.every((w) => w === 1));
+});
+
+test('stepSmoothScroll damps fast jumps smoothly and snaps cleanly near target', () => {
+  const afterOneFrame = stepSmoothScroll(0, 1, 0.016);
+  // Velocity cap prevents jumping too far in a single frame on a fast flick
+  assert.ok(afterOneFrame > 0.005 && afterOneFrame <= 0.01);
+
+  const snapped = stepSmoothScroll(0.5, 0.5002, 0.016);
+  assert.equal(snapped, 0.5002);
 });
 
 test('reduced motion resolves cleanly to sharp complete state', () => {
